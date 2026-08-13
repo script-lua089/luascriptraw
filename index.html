@@ -42,15 +42,16 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 a { color: #7c3aed; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .info-text { font-size: 0.75rem; color: #666; margin-top: 0.3rem; }
+.success-badge { background: #064e3b; color: #6ee7b7; padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem; }
 </style>
 </head>
 <body>
 <div class="wrap">
 
 <h1>⬡ Lua Obfuscator + GitHub</h1>
-<p class="sub">Ofusca tu código Lua y súbelo a un repositorio privado de GitHub</p>
+<p class="sub">Ofusca tu código Lua y súbelo a GitHub sin servidor backend</p>
 
-<!-- GENERADOR DE CÓDIGO LUA (nuevo, arriba) -->
+<!-- GENERADOR DE CÓDIGO LUA -->
 <div class="card">
   <h3>Generador de Código Lua</h3>
   <label>Primer Link (RAW):</label>
@@ -85,19 +86,21 @@ a:hover { text-decoration: underline; }
 <!-- GitHub Config -->
 <div class="card">
   <h3>🔑 Configuración GitHub</h3>
-  <div class="info-text" style="background:#064e3b;color:#6ee7b7;padding:0.75rem;border-radius:6px;margin-bottom:1rem;">
-    ✅ Token y usuario preconfigurados<br>
-    👤 Usuario: <strong>script-lua089</strong><br>
-    🔐 Servidor backend activo
+  <div class="success-badge">
+    ✅ Credenciales preconfiguradas<br>
+    👤 Usuario: <strong>script-lua089</strong>
   </div>
+  
+  <label>Token Personal (tu token)</label>
+  <input type="password" id="githubToken" placeholder="ghp_..." oninput="checkToken()">
+  <div class="info-text">Crea uno en: <a href="https://github.com/settings/tokens" target="_blank">github.com/settings/tokens</a> con permisos <code style="background:#1f1f2e;padding:2px 4px;border-radius:3px;color:#a78bfa;">repo</code></div>
+  <span id="tokenStatus" style="font-size:0.7rem;color:#fca5a5;display:none;">⚠ Token no configurado</span>
   
   <label>Nombre del Repositorio</label>
   <input type="text" id="repoName" placeholder="lua-scripts" value="scriptsfull">
   
   <label>Nombre del Archivo (sin extensión)</label>
   <input type="text" id="fileName" placeholder="obfuscated" value="obfuscated">
-  
-  <div class="info-text">Asegúrate de que el servidor backend esté corriendo antes de subir código.</div>
 </div>
 
 <!-- OUTPUT + GITHUB -->
@@ -143,12 +146,27 @@ a:hover { text-decoration: underline; }
 </div>
 <script>
 let lastRawUrl = '';
+const GITHUB_USER = 'script-lua089';
 
 document.addEventListener('DOMContentLoaded', function() {
   document.getElementById('outputCode').addEventListener('input', function() {
-    document.getElementById('btnSubir').disabled = this.value.trim() === '';
+    document.getElementById('btnSubir').disabled = this.value.trim() === '' || !document.getElementById('githubToken').value.trim();
   });
 });
+
+function checkToken() {
+  const token = document.getElementById('githubToken').value.trim();
+  const status = document.getElementById('tokenStatus');
+  const btn = document.getElementById('btnSubir');
+  
+  if (token && document.getElementById('outputCode').value.trim()) {
+    status.style.display = 'none';
+    btn.disabled = false;
+  } else if (!token) {
+    status.style.display = 'inline';
+    btn.disabled = true;
+  }
+}
 
 function setStatus(msg, type) {
   const el = document.getElementById('status');
@@ -175,56 +193,108 @@ function ofuscar() {
   if (!code) { setStatus('⚠ Pega código Lua primero.', 'err'); return; }
   const result = basicObfuscate(code);
   document.getElementById('outputCode').value = result;
-  document.getElementById('btnSubir').disabled = false;
   document.getElementById('charCount').textContent = result.length + ' chars';
   setStatus('✅ Ofuscación completada.', 'ok');
+  checkToken();
 }
 
 async function subirGitHub() {
   const code = document.getElementById('outputCode').value.trim();
+  const token = document.getElementById('githubToken').value.trim();
   const repo = document.getElementById('repoName').value.trim();
   const filename = document.getElementById('fileName').value.trim();
 
   if (!code) { setStatus('⚠ No hay código para subir.', 'err'); return; }
+  if (!token) { setStatus('⚠ Ingresa tu token de GitHub.', 'err'); return; }
   if (!repo) { setStatus('⚠ Ingresa el nombre del repositorio.', 'err'); return; }
   if (!filename) { setStatus('⚠ Ingresa el nombre del archivo.', 'err'); return; }
 
   document.getElementById('btnSubir').disabled = true;
-  setStatus('⏳ Subiendo código a GitHub...', 'info');
+  setStatus('⏳ Conectando a GitHub...', 'info');
 
   try {
-    // Usar servidor backend para subir
-    const serverUrl = 'http://localhost:3000/api/github/upload';
+    const headers = {
+      'Authorization': `token ${token}`,
+      'Accept': 'application/vnd.github.v3+json',
+      'Content-Type': 'application/json'
+    };
+
+    // 1. Verificar si el repo existe
+    let repoExists = false;
+    try {
+      await fetch(`https://api.github.com/repos/${GITHUB_USER}/${repo}`, { headers });
+      repoExists = true;
+      setStatus('⏳ Repositorio encontrado, subiendo archivo...', 'info');
+    } catch (e) {
+      setStatus('⏳ Creando repositorio...', 'info');
+    }
+
+    // 2. Si no existe, crear el repo
+    if (!repoExists) {
+      const createRes = await fetch('https://api.github.com/user/repos', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: repo,
+          description: 'Lua scripts ofuscados',
+          private: true,
+          auto_init: true
+        })
+      });
+
+      if (!createRes.ok) {
+        const err = await createRes.json();
+        throw new Error(err.message || 'No se pudo crear el repositorio');
+      }
+
+      // Esperar a que GitHub cree el repo
+      await new Promise(r => setTimeout(r, 1000));
+    }
+
+    // 3. Obtener SHA del archivo si existe
+    let fileSha = null;
+    const fileUrl = `https://api.github.com/repos/${GITHUB_USER}/${repo}/contents/${filename}.lua`;
     
-    const uploadRes = await fetch(serverUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    try {
+      const getRes = await fetch(fileUrl, { headers });
+      if (getRes.ok) {
+        const fileData = await getRes.json();
+        fileSha = fileData.sha;
+      }
+    } catch (e) {
+      // Archivo no existe, está bien
+    }
+
+    // 4. Subir el archivo
+    setStatus('⏳ Subiendo código...', 'info');
+    const uploadRes = await fetch(fileUrl, {
+      method: 'PUT',
+      headers,
       body: JSON.stringify({
-        code: code,
-        repo: repo,
-        filename: filename
+        message: `Actualizar ${filename}.lua - ${new Date().toLocaleString('es-ES')}`,
+        content: btoa(unescape(encodeURIComponent(code))),
+        sha: fileSha
       })
     });
 
-    const data = await uploadRes.json();
-
-    if (uploadRes.ok && data.success) {
-      lastRawUrl = data.rawUrl;
-      document.getElementById('rawUrl').textContent = lastRawUrl;
-      document.getElementById('rawBox').style.display = 'block';
-      setStatus('✅ ¡Código subido a GitHub exitosamente!', 'ok');
-    } else {
-      throw new Error(data.error || 'Error al subir el archivo');
+    if (!uploadRes.ok) {
+      const err = await uploadRes.json();
+      throw new Error(err.message || 'Error al subir el archivo');
     }
 
+    // 5. Generar URL RAW
+    lastRawUrl = `https://raw.githubusercontent.com/${GITHUB_USER}/${repo}/main/${filename}.lua`;
+    document.getElementById('rawUrl').textContent = lastRawUrl;
+    document.getElementById('rawBox').style.display = 'block';
+    setStatus('✅ ¡Código subido a GitHub exitosamente!', 'ok');
+
   } catch(e) {
-    setStatus('❌ Error: ' + e.message, 'err');
     console.error('Error detallado:', e);
+    setStatus('❌ Error: ' + e.message, 'err');
   }
   document.getElementById('btnSubir').disabled = false;
 }
 
-// Generador nuevo (arriba)
 function toggleEditUrl1() {
   const input = document.getElementById('url1gen');
   const btn = event.target;
@@ -269,7 +339,6 @@ function copiarLoadstring() {
   if (v) { navigator.clipboard.writeText(v); alert('Código copiado.'); }
 }
 
-// Generador de formato loader
 function generarFormato() {
   const url = document.getElementById('rawInput').value.trim();
   const plantilla = document.getElementById('plantilla').value;
