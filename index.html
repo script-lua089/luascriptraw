@@ -85,18 +85,19 @@ a:hover { text-decoration: underline; }
 <!-- GitHub Config -->
 <div class="card">
   <h3>🔑 Configuración GitHub</h3>
-  <label>Token de Acceso Personal</label>
-  <input type="password" id="githubToken" value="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">
-  <div class="info-text">Token configurado ✓</div>
-  
-  <label>Usuario GitHub</label>
-  <input type="text" id="githubUser" value="script-lua089">
+  <div class="info-text" style="background:#064e3b;color:#6ee7b7;padding:0.75rem;border-radius:6px;margin-bottom:1rem;">
+    ✅ Token y usuario preconfigurados<br>
+    👤 Usuario: <strong>script-lua089</strong><br>
+    🔐 Servidor backend activo
+  </div>
   
   <label>Nombre del Repositorio</label>
-  <input type="text" id="repoName" placeholder="lua-scripts" value="lua-scripts">
+  <input type="text" id="repoName" placeholder="lua-scripts" value="scriptsfull">
   
   <label>Nombre del Archivo (sin extensión)</label>
   <input type="text" id="fileName" placeholder="obfuscated" value="obfuscated">
+  
+  <div class="info-text">Asegúrate de que el servidor backend esté corriendo antes de subir código.</div>
 </div>
 
 <!-- OUTPUT + GITHUB -->
@@ -181,89 +182,44 @@ function ofuscar() {
 
 async function subirGitHub() {
   const code = document.getElementById('outputCode').value.trim();
-  const token = document.getElementById('githubToken').value.trim();
-  const user = document.getElementById('githubUser').value.trim();
   const repo = document.getElementById('repoName').value.trim();
   const filename = document.getElementById('fileName').value.trim();
 
   if (!code) { setStatus('⚠ No hay código para subir.', 'err'); return; }
-  if (!token) { setStatus('⚠ Ingresa tu token de GitHub.', 'err'); return; }
-  if (!user) { setStatus('⚠ Ingresa tu usuario de GitHub.', 'err'); return; }
   if (!repo) { setStatus('⚠ Ingresa el nombre del repositorio.', 'err'); return; }
   if (!filename) { setStatus('⚠ Ingresa el nombre del archivo.', 'err'); return; }
 
   document.getElementById('btnSubir').disabled = true;
-  setStatus('⏳ Verificando repositorio en GitHub...', 'info');
+  setStatus('⏳ Subiendo código a GitHub...', 'info');
 
   try {
-    // 1. Verificar si el repositorio existe, si no crearlo
-    const repoCheckUrl = `https://api.github.com/repos/${user}/${repo}`;
-    const repoCheckRes = await fetch(repoCheckUrl, {
-      headers: { 'Authorization': `token ${token}` }
-    });
-
-    if (!repoCheckRes.ok) {
-      setStatus('⏳ Creando repositorio en GitHub...', 'info');
-      const createRepoRes = await fetch('https://api.github.com/user/repos', {
-        method: 'POST',
-        headers: {
-          'Authorization': `token ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          name: repo,
-          description: 'Lua scripts obfuscados',
-          private: true,
-          auto_init: true
-        })
-      });
-
-      if (!createRepoRes.ok) {
-        const errData = await createRepoRes.json();
-        throw new Error(errData.message || 'No se pudo crear el repositorio');
-      }
-    }
-
-    // 2. Obtener el SHA del archivo anterior (si existe)
-    let fileSha = null;
-    const getFileUrl = `https://api.github.com/repos/${user}/${repo}/contents/${filename}.lua`;
-    const getFileRes = await fetch(getFileUrl, {
-      headers: { 'Authorization': `token ${token}` }
-    });
-
-    if (getFileRes.ok) {
-      const fileData = await getFileRes.json();
-      fileSha = fileData.sha;
-    }
-
-    // 3. Subir el archivo
-    setStatus('⏳ Subiendo código a GitHub...', 'info');
-    const uploadRes = await fetch(getFileUrl, {
-      method: 'PUT',
-      headers: {
-        'Authorization': `token ${token}`,
-        'Content-Type': 'application/json'
-      },
+    // Usar servidor backend para subir
+    const serverUrl = 'http://localhost:3000/api/github/upload';
+    
+    const uploadRes = await fetch(serverUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: `Actualizar ${filename}.lua - ${new Date().toLocaleString()}`,
-        content: btoa(code),
-        sha: fileSha
+        code: code,
+        repo: repo,
+        filename: filename
       })
     });
 
-    if (!uploadRes.ok) {
-      const errData = await uploadRes.json();
-      throw new Error(errData.message || 'Error al subir el archivo');
-    }
+    const data = await uploadRes.json();
 
-    // 4. Generar URL RAW
-    lastRawUrl = `https://raw.githubusercontent.com/${user}/${repo}/main/${filename}.lua`;
-    document.getElementById('rawUrl').textContent = lastRawUrl;
-    document.getElementById('rawBox').style.display = 'block';
-    setStatus('✅ ¡Código subido a GitHub exitosamente!', 'ok');
+    if (uploadRes.ok && data.success) {
+      lastRawUrl = data.rawUrl;
+      document.getElementById('rawUrl').textContent = lastRawUrl;
+      document.getElementById('rawBox').style.display = 'block';
+      setStatus('✅ ¡Código subido a GitHub exitosamente!', 'ok');
+    } else {
+      throw new Error(data.error || 'Error al subir el archivo');
+    }
 
   } catch(e) {
     setStatus('❌ Error: ' + e.message, 'err');
+    console.error('Error detallado:', e);
   }
   document.getElementById('btnSubir').disabled = false;
 }
